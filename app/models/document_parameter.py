@@ -5,9 +5,10 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     String,
-    UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -17,12 +18,6 @@ from app.db.base import Base, TimestampMixin
 class DocumentParameter(TimestampMixin, Base):
     __tablename__ = "document_parameters"
     __table_args__ = (
-        UniqueConstraint(
-            "organization_id",
-            "category",
-            "document_type",
-            name="uq_document_parameters_scope_type",
-        ),
         CheckConstraint(
             "category IS NULL OR category IN ('ativo', 'aposentado', 'pensionista')",
             name="ck_document_parameters_category",
@@ -48,3 +43,12 @@ class DocumentParameter(TimestampMixin, Base):
     requires_triple_photo: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+
+
+Index(
+    "uq_document_parameters_scope_type",
+    func.coalesce(DocumentParameter.organization_id, 0),
+    func.coalesce(DocumentParameter.category, ""),
+    DocumentParameter.document_type,
+    unique=True,
+)

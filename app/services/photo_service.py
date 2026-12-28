@@ -75,17 +75,19 @@ def list_photos(
     request: Request,
     actor: User,
     record_id: int,
-) -> list[FacePhoto]:
+    limit: int,
+    offset: int,
+) -> tuple[list[FacePhoto], int]:
     repository = ComplianceRepository(session)
     if repository.record(record_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Registro do censo não encontrado.",
         )
-    photos = repository.photos(record_id)
+    photos, total = repository.photos(record_id, limit, offset)
     record_data_access(session, request, actor, record_id, "photo_list")
     session.commit()
-    return photos
+    return photos, total
 
 
 def upload_photo(

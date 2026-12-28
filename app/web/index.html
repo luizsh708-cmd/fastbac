@@ -220,8 +220,8 @@
                       </div>
                       <div class="filter-field">
                         <label for="filter-entity">Órgão</label>
-                        <select id="filter-entity" disabled>
-                          <option>Não disponível na API</option>
+                        <select id="filter-entity" name="organization_id">
+                          <option value="">Todos</option>
                         </select>
                       </div>
                       <div class="filter-field">
@@ -232,6 +232,7 @@
                           <option value="em_revisao">Em revisão</option>
                           <option value="validado">Validado</option>
                           <option value="inconsistente">Inconsistente</option>
+                          <option value="recenseado">Recenseado</option>
                         </select>
                       </div>
                       <label class="switch-field" for="filter-pcd">
@@ -268,16 +269,23 @@
                     <h2>Documentos</h2>
                     <p class="muted">Acompanhe os documentos dos segurados e dependentes.</p>
                   </div>
-                  <button class="button button-primary" type="button" disabled
-                    title="O backend ainda não disponibiliza cadastro de documentos">+ Novo documento</button>
+                  <div class="page-actions">
+                    <button id="manage-document-parameters" class="button button-secondary" type="button" hidden>
+                      Parâmetros documentais
+                    </button>
+                    <button id="document-refresh" class="button button-primary" type="button">
+                      Atualizar
+                    </button>
+                  </div>
                 </div>
                 <div class="document-kpis" aria-label="Resumo de documentos">
-                  <article class="document-kpi"><span>Total</span><strong>—</strong></article>
-                  <article class="document-kpi"><span>Pendentes</span><strong>—</strong></article>
-                  <article class="document-kpi"><span>Validados</span><strong>—</strong></article>
-                  <article class="document-kpi"><span>Rejeitados</span><strong>—</strong></article>
-                  <article class="document-kpi"><span>Em revisão</span><strong>—</strong></article>
+                  <article class="document-kpi"><span>Total</span><strong id="document-total">—</strong></article>
+                  <article class="document-kpi"><span>Pendentes</span><strong id="document-pending">—</strong></article>
+                  <article class="document-kpi"><span>Validados</span><strong id="document-validated">—</strong></article>
+                  <article class="document-kpi"><span>Rejeitados</span><strong id="document-rejected">—</strong></article>
+                  <article class="document-kpi"><span>Expirados</span><strong id="document-expired">—</strong></article>
                 </div>
+                <p id="document-message" class="message route-message" role="status" aria-live="polite"></p>
                 <section class="panel document-panel">
                   <div class="document-toolbar">
                     <div class="document-tabs" role="tablist" aria-label="Escopo dos documentos">
@@ -287,14 +295,30 @@
                     </div>
                     <div class="document-actions">
                       <label class="visually-hidden" for="document-search">Buscar documentos</label>
-                      <input id="document-search" type="search" placeholder="Buscar documento" disabled>
-                      <button class="button button-secondary" type="button" disabled>Mostrar filtros</button>
-                      <button class="button button-secondary" type="button" disabled>Ações</button>
+                      <input id="document-search" type="search" placeholder="Buscar por ID do segurado">
+                      <select id="document-status-filter" aria-label="Filtrar por status">
+                        <option value="">Todos os status</option>
+                        <option value="pendente">Pendente</option>
+                        <option value="validado">Validado</option>
+                        <option value="rejeitado">Rejeitado</option>
+                      </select>
+                      <button id="document-search-button" class="button button-secondary" type="button">
+                        Filtrar
+                      </button>
                     </div>
                   </div>
-                  <div class="empty-state document-empty">
-                    <strong>Documentos ainda não estão disponíveis</strong>
-                    <span>A API atual não possui endpoints de envio, validação ou consulta de documentos.</span>
+                  <div id="global-documents-list" class="global-documents-list" aria-live="polite"></div>
+                  <div id="global-documents-empty" class="empty-state document-empty" hidden>
+                    <strong>Nenhum documento encontrado</strong>
+                    <span>Os documentos enviados aparecerão aqui após a consulta.</span>
+                  </div>
+                  <div class="pagination">
+                    <span id="document-page-label" class="muted">Página 1</span>
+                    <div class="pagination-actions">
+                      <button id="document-previous-page" class="button button-secondary" type="button">Anterior</button>
+                      <span id="document-page-counter" class="page-counter">Página 1 de 1</span>
+                      <button id="document-next-page" class="button button-secondary" type="button">Próxima</button>
+                    </div>
                   </div>
                 </section>
               </section>
@@ -317,6 +341,10 @@
           </div>
           <button id="close-dialog" class="icon-button" type="button" aria-label="Fechar">×</button>
         </div>
+        <label for="record-organization">Órgão</label>
+        <select id="record-organization" name="organization_id">
+          <option value="">Não informado</option>
+        </select>
         <label for="record-matricula">Matrícula</label>
         <input id="record-matricula" name="matricula" type="text" maxlength="80" required>
         <label for="record-cpf">CPF</label>
@@ -338,6 +366,67 @@
         <div class="dialog-actions">
           <button id="cancel-record" class="button button-secondary" type="button">Cancelar</button>
           <button id="save-record" class="button button-primary" type="submit">Salvar registro</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="document-parameter-dialog" class="record-dialog">
+      <form id="document-parameter-form" class="form-stack">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">CONFIGURAÇÃO RPPS</p>
+            <h2>Parâmetro documental</h2>
+          </div>
+          <button id="close-document-parameter-dialog" class="icon-button" type="button"
+            aria-label="Fechar">×</button>
+        </div>
+        <section class="parameter-list-section">
+          <div class="section-heading parameter-list-heading">
+            <h3>Parâmetros cadastrados</h3>
+            <button id="new-document-parameter" class="button button-secondary" type="button">
+              Novo parâmetro
+            </button>
+          </div>
+          <div id="document-parameter-list" class="parameter-list" aria-live="polite"></div>
+        </section>
+        <h3 id="parameter-form-heading" class="parameter-form-heading">Novo parâmetro</h3>
+        <label for="parameter-label">Nome exibido</label>
+        <input id="parameter-label" name="label" maxlength="160" required>
+        <label for="parameter-type">Identificador do documento</label>
+        <input id="parameter-type" name="document_type" maxlength="80"
+          pattern="[a-z0-9][a-z0-9_-]*" placeholder="ex.: documento_identidade" required>
+        <label for="parameter-organization">Órgão (vazio = todos)</label>
+        <select id="parameter-organization" name="organization_id">
+          <option value="">Todos os órgãos</option>
+        </select>
+        <label for="parameter-category">Categoria (vazio = todas)</label>
+        <select id="parameter-category" name="category">
+          <option value="">Todas</option>
+          <option value="ativo">Ativo</option>
+          <option value="aposentado">Aposentado</option>
+          <option value="pensionista">Pensionista</option>
+        </select>
+        <label for="parameter-mime-types">MIMEs permitidos (separados por vírgula)</label>
+        <input id="parameter-mime-types" name="allowed_mime_types"
+          placeholder="application/pdf, image/jpeg" required>
+        <div class="parameter-grid">
+          <label for="parameter-minimum">Quantidade mínima</label>
+          <input id="parameter-minimum" name="minimum_count" type="number" min="0" max="50" value="1" required>
+          <label for="parameter-validity">Validade em dias (vazio = sem expiração)</label>
+          <input id="parameter-validity" name="validity_days" type="number" min="1" max="36500">
+        </div>
+        <label class="checkbox-label" for="parameter-required">
+          <input id="parameter-required" name="required" type="checkbox" checked>
+          <span>Documento obrigatório</span>
+        </label>
+        <label class="checkbox-label" for="parameter-triple-photo">
+          <input id="parameter-triple-photo" name="requires_triple_photo" type="checkbox">
+          <span>Exigir fotos frontal e dois perfis</span>
+        </label>
+        <p id="document-parameter-message" class="message" role="status" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button id="cancel-document-parameter" class="button button-secondary" type="button">Cancelar</button>
+          <button id="save-document-parameter" class="button button-primary" type="submit">Salvar parâmetro</button>
         </div>
       </form>
     </dialog>

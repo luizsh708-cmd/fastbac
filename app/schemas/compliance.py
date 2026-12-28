@@ -150,6 +150,8 @@ class FacePhotoResponse(BaseModel):
 class PaginatedFacePhotosResponse(BaseModel):
     items: list[FacePhotoResponse]
     total: int
+    limit: int
+    offset: int
 
 
 class CensoDocumentResponse(BaseModel):
@@ -173,6 +175,14 @@ class PaginatedCensoDocumentsResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class DocumentSummaryResponse(BaseModel):
+    total: int
+    pending: int
+    validated: int
+    rejected: int
+    expired: int
 
 
 class DocumentStatusUpdate(BaseModel):

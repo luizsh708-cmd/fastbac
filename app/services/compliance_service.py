@@ -15,6 +15,7 @@ from app.core.private_storage import (
     store_private_file,
 )
 from app.models.censo_document import CensoDocument
+from app.models.censo_record import CensoRecord
 from app.models.document_parameter import DocumentParameter
 from app.models.organization import Organization
 from app.models.user import User
@@ -22,6 +23,7 @@ from app.repositories.compliance_repo import ComplianceRepository
 from app.schemas.compliance import (
     CensoChecklistResponse,
     ChecklistDocumentItem,
+    DocumentSummaryResponse,
     DocumentParameterCreate,
     DocumentParameterUpdate,
     DocumentStatus,
@@ -288,18 +290,25 @@ def upload_document(
 
 
 def list_record_documents(
-    session: Session, request: Request, actor: User, record_id: int
-) -> list[CensoDocument]:
+    session: Session,
+    request: Request,
+    actor: User,
+    record_id: int,
+    limit: int,
+    offset: int,
+) -> tuple[list[CensoDocument], int]:
     repository = ComplianceRepository(session)
     if repository.record(record_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Registro do censo não encontrado.",
         )
-    documents = repository.documents_for_record(record_id)
+    documents, total = repository.page_documents_for_record(
+        record_id, limit, offset
+    )
     record_data_access(session, request, actor, record_id, "document_list")
     session.commit()
-    return documents
+    return documents, total
 
 
 def list_documents(
@@ -323,6 +332,23 @@ def list_documents(
         record_data_access(session, request, actor, None, "document_list")
     session.commit()
     return documents, total
+
+
+def get_document_summary(
+    session: Session, request: Request, actor: User
+) -> DocumentSummaryResponse:
+    total, pending, validated, rejected, expired = (
+        ComplianceRepository(session).document_summary()
+    )
+    record_data_access(session, request, actor, None, "document_summary")
+    session.commit()
+    return DocumentSummaryResponse(
+        total=total,
+        pending=pending,
+        validated=validated,
+        rejected=rejected,
+        expired=expired,
+    )
 
 
 def get_document(
@@ -373,7 +399,7 @@ def update_document_status(
 
 
 def build_checklist(
-    session: Session, record
+    session: Session, record: CensoRecord
 ) -> CensoChecklistResponse:
     repository = ComplianceRepository(session)
     parameters = repository.matching_parameters(
@@ -412,7 +438,7 @@ def build_checklist(
     requires_triple_photo = any(
         parameter.requires_triple_photo for parameter in parameters
     )
-    photos = repository.photos(record.id)
+    photos, _ = repository.photos(record.id)
     photo_angles = {photo.angle for photo in photos}
     all_angles = ("front", "left_profile", "right_profile")
     missing_angles = (

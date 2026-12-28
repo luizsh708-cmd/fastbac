@@ -13,13 +13,20 @@ const VALID_STATUSES = [
   "em_revisao",
   "validado",
   "inconsistente",
+  "recenseado",
 ];
 const STATUS_LABELS = {
   pendente: "Pendente",
   em_revisao: "Em revisão",
   validado: "Validado",
   inconsistente: "Inconsistente",
+  recenseado: "Recenseado",
 };
+const PHOTO_ANGLES = [
+  ["front", "Frontal"],
+  ["left_profile", "Perfil esquerdo"],
+  ["right_profile", "Perfil direito"],
+];
 const CATEGORY_LABELS = {
   ativo: "Ativo",
   aposentado: "Aposentado",
@@ -53,6 +60,28 @@ const elements = {
   insuredPage: document.querySelector("#insured-page"),
   detailPage: document.querySelector("#detail-page"),
   documentsPage: document.querySelector("#documents-page"),
+  documentMessage: document.querySelector("#document-message"),
+  documentTotal: document.querySelector("#document-total"),
+  documentPending: document.querySelector("#document-pending"),
+  documentValidated: document.querySelector("#document-validated"),
+  documentRejected: document.querySelector("#document-rejected"),
+  documentExpired: document.querySelector("#document-expired"),
+  documentSearch: document.querySelector("#document-search"),
+  documentStatusFilter: document.querySelector("#document-status-filter"),
+  documentSearchButton: document.querySelector("#document-search-button"),
+  documentRefresh: document.querySelector("#document-refresh"),
+  documentList: document.querySelector("#global-documents-list"),
+  documentEmpty: document.querySelector("#global-documents-empty"),
+  documentPageLabel: document.querySelector("#document-page-label"),
+  documentPageCounter: document.querySelector("#document-page-counter"),
+  documentPreviousPage: document.querySelector("#document-previous-page"),
+  documentNextPage: document.querySelector("#document-next-page"),
+  manageDocumentParameters: document.querySelector("#manage-document-parameters"),
+  parameterDialog: document.querySelector("#document-parameter-dialog"),
+  parameterForm: document.querySelector("#document-parameter-form"),
+  parameterMessage: document.querySelector("#document-parameter-message"),
+  parameterOrganization: document.querySelector("#parameter-organization"),
+  recordOrganization: document.querySelector("#record-organization"),
   kpiList: document.querySelector("#kpi-list"),
   entitySummary: document.querySelector("#entity-summary"),
   dashboardEmpty: document.querySelector("#dashboard-empty"),
@@ -89,6 +118,10 @@ let currentRecords = [];
 let currentRecord = null;
 let editingRecordId = null;
 let loginSubmitting = false;
+let documentPageOffset = 0;
+let parameterEditId = null;
+let organizationsCache = [];
+const photoObjectUrls = new Map();
 
 function token(key) {
   return sessionStorage.getItem(TOKEN_KEYS[key]);
@@ -231,9 +264,68 @@ async function apiRequest(path, options = {}, canRefresh = true) {
   return response.json();
 }
 
+async function apiFileRequest(path, options = {}, canRefresh = true) {
+  const headers = new Headers(options.headers || {});
+  headers.set("Accept", "application/json, application/octet-stream");
+  if (token("access")) headers.set("Authorization", `Bearer ${token("access")}`);
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error("Não foi possível conectar à API. Verifique a conexão e tente novamente.");
+  }
+
+  const mayRefresh = !path.startsWith("/auth/");
+  if (response.status === 401 && canRefresh && mayRefresh) {
+    if (await refreshAccessToken()) return apiFileRequest(path, options, false);
+    clearSession();
+    showAuth();
+    throw new Error("Sua sessão expirou. Entre novamente.");
+  }
+  if (!response.ok) throw new Error(await responseError(response));
+  return response;
+}
+
+async function sha256Hex(file) {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+async function loadOrganizations() {
+  const result = await apiRequest("/organizations?limit=100&offset=0");
+  organizationsCache = result.items;
+  const filterEntity = document.querySelector("#filter-entity");
+  const filterValue = filterEntity.value;
+  filterEntity.replaceChildren(new Option("Todos", ""));
+  elements.recordOrganization.replaceChildren(new Option("Não informado", ""));
+  elements.parameterOrganization.replaceChildren(
+    new Option("Todos os órgãos", ""),
+  );
+  organizationsCache.forEach((organization) => {
+    const label = `${organization.name} (${organization.code})`;
+    filterEntity.add(new Option(label, String(organization.id)));
+    elements.recordOrganization.add(new Option(label, String(organization.id)));
+    elements.parameterOrganization.add(new Option(label, String(organization.id)));
+  });
+  filterEntity.value = filterValue;
+}
+
 async function loadCurrentUser() {
   currentUser = await apiRequest("/users/me");
   showDashboard();
+  elements.manageDocumentParameters.hidden = currentUser.role !== "gestor";
+  try {
+    await loadOrganizations();
+  } catch {
+    organizationsCache = [];
+  }
   pageOffset = 0;
   await loadRecords();
 }
@@ -362,12 +454,20 @@ function createTextElement(tagName, className, value) {
   return element;
 }
 
+function organizationName(organizationId) {
+  const organization = organizationsCache.find(
+    (item) => item.id === organizationId,
+  );
+  return organization ? organization.name : "Não informado";
+}
+
 function selectedFilters() {
   const form = new FormData(elements.filterForm);
   return {
     q: String(form.get("q") || "").trim(),
     category: String(form.get("category") || ""),
     status: String(form.get("status") || ""),
+    organization_id: String(form.get("organization_id") || ""),
   };
 }
 
@@ -437,7 +537,13 @@ async function loadDashboard() {
   elements.entitySummary.replaceChildren();
   elements.dashboardEmpty.hidden = true;
   try {
-    const statuses = ["pendente", "em_revisao", "validado", "inconsistente"];
+    const statuses = [
+      "pendente",
+      "em_revisao",
+      "validado",
+      "inconsistente",
+      "recenseado",
+    ];
     const [allRecords, ...statusPages] = await Promise.all([
       apiRequest("/censo?limit=1&offset=0"),
       ...statuses.map((status) =>
@@ -448,11 +554,11 @@ async function loadDashboard() {
       statuses.map((status, index) => [status, statusPages[index].total]),
     );
     const total = allRecords.total;
-    const recenseados = total - counts.pendente;
+    const recenseados = counts.recenseado;
 
     elements.kpiList.replaceChildren(
       renderKpi("Total de segurados", total, "Registros no censo", "kpi-navy"),
-      renderKpi("Recenseados", recenseados, "Com etapa cadastral iniciada", "kpi-blue"),
+      renderKpi("Recenseados", recenseados, "Checklist RPPS concluído", "kpi-blue"),
       renderKpi("Higienizados", "—", "Não disponível na API", "kpi-gray"),
       renderKpi("Abandonados", "—", "Não disponível na API", "kpi-gray"),
       renderKpi("Pendentes", counts.pendente, "Aguardando recenseamento", "kpi-amber"),
@@ -516,6 +622,641 @@ function makeDetailSection(title, completion, fields) {
   return section;
 }
 
+function renderPhotoCapture(record) {
+  const section = document.createElement("section");
+  section.className = "panel face-photo-panel";
+  const heading = document.createElement("div");
+  heading.className = "section-heading";
+  heading.append(
+    createTextElement("div", "photo-panel-title", "Captura / Biometria facial"),
+    createTextElement("span", "muted", "JPEG, PNG ou WebP · até 10 MiB por foto"),
+  );
+  const grid = document.createElement("div");
+  grid.className = "face-photo-grid";
+  for (const [angle, label] of PHOTO_ANGLES) {
+    const slot = document.createElement("article");
+    slot.className = "face-photo-slot";
+    slot.dataset.angle = angle;
+    slot.append(createTextElement("h4", "", label));
+    const preview = document.createElement("div");
+    preview.className = "face-photo-preview";
+    preview.append(createTextElement("span", "photo-placeholder", "Foto não enviada"));
+    slot.append(preview);
+
+    const status = createTextElement("p", "photo-slot-status", "Aguardando captura");
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/jpeg,image/png,image/webp";
+    input.capture = "user";
+    input.hidden = true;
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (file) void uploadFacePhoto(record.id, angle, file, slot, input);
+    });
+    const choose = document.createElement("button");
+    choose.type = "button";
+    choose.className = "button button-secondary";
+    choose.textContent = "Capturar / selecionar";
+    choose.disabled = !["recenseador", "gestor"].includes(currentUser?.role);
+    choose.addEventListener("click", () => input.click());
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "button button-quiet photo-remove";
+    remove.textContent = "Remover";
+    remove.hidden = !["recenseador", "gestor"].includes(currentUser?.role);
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      try {
+        await apiRequest(`/censo/${record.id}/photos/${angle}`, {
+          method: "DELETE",
+        });
+        showToast("Foto removida e ação auditada.");
+        void loadPhotoSlots(record.id, grid);
+        void loadChecklistIndicator(record.id);
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        remove.disabled = false;
+      }
+    });
+    const actions = document.createElement("div");
+    actions.className = "photo-slot-actions";
+    actions.append(choose, remove);
+    slot.append(status, input, actions);
+    grid.append(slot);
+  }
+  section.append(heading, grid);
+  void loadPhotoSlots(record.id, grid);
+  return section;
+}
+
+async function loadPhotoSlots(recordId, container) {
+  try {
+    const result = await apiRequest(
+      `/censo/${recordId}/photos?limit=100&offset=0`,
+    );
+    const byAngle = new Map(result.items.map((photo) => [photo.angle, photo]));
+    for (const [angle] of PHOTO_ANGLES) {
+      const slot = container.querySelector(`[data-angle="${angle}"]`);
+      if (!slot) continue;
+      const preview = slot.querySelector(".face-photo-preview");
+      const status = slot.querySelector(".photo-slot-status");
+      const photo = byAngle.get(angle);
+      if (!photo) {
+        preview.replaceChildren(
+          createTextElement("span", "photo-placeholder", "Foto não enviada"),
+        );
+        status.textContent = "Aguardando captura";
+        slot.querySelector(".photo-remove").hidden = true;
+        continue;
+      }
+      const key = `${recordId}:${angle}`;
+      const previousUrl = photoObjectUrls.get(key);
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      const response = await apiFileRequest(
+        `/censo/${recordId}/photos/${angle}/content`,
+      );
+      const objectUrl = URL.createObjectURL(await response.blob());
+      photoObjectUrls.set(key, objectUrl);
+      const image = document.createElement("img");
+      image.src = objectUrl;
+      image.alt = `Foto ${angle}`;
+      image.loading = "lazy";
+      preview.replaceChildren(image);
+      status.textContent = `Enviada · ${new Date(photo.created_at).toLocaleString("pt-BR")}`;
+      slot.querySelector(".photo-remove").hidden = false;
+    }
+  } catch (error) {
+    container.querySelectorAll(".photo-slot-status").forEach((item) => {
+      item.textContent = error.message;
+    });
+  }
+}
+
+async function uploadFacePhoto(recordId, angle, file, slot, input) {
+  const status = slot.querySelector(".photo-slot-status");
+  const choose = slot.querySelector(".photo-slot-actions .button-secondary");
+  if (file.size > 10 * 1024 * 1024) {
+    status.textContent = "O arquivo excede o limite de 10 MiB.";
+    input.value = "";
+    return;
+  }
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+    status.textContent = "Selecione uma foto JPEG, PNG ou WebP.";
+    input.value = "";
+    return;
+  }
+  choose.disabled = true;
+  status.textContent = "Enviando e verificando integridade…";
+  try {
+    const checksum = await sha256Hex(file);
+    const body = new FormData();
+    body.append("file", file);
+    const response = await apiFileRequest(
+      `/censo/${recordId}/photos/${slot.dataset.angle}`,
+      {
+        method: "PUT",
+        headers: { "X-Content-SHA256": checksum },
+        body,
+      },
+    );
+    await response.json();
+    status.textContent = "Foto protegida e registrada na trilha de auditoria.";
+    showToast("Foto enviada com sucesso.");
+    await loadPhotoSlots(recordId, slot.parentElement);
+    void loadChecklistIndicator(recordId);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    choose.disabled = false;
+    input.value = "";
+  }
+}
+
+function renderRecordDocuments(record) {
+  const section = document.createElement("section");
+  section.className = "panel record-documents-panel";
+  section.append(
+    createTextElement("h3", "record-documents-title", "Checklist documental RPPS"),
+    createTextElement("p", "muted", "Envie os documentos exigidos para este órgão e categoria."),
+  );
+  const checklist = document.createElement("div");
+  checklist.className = "record-checklist";
+  const uploads = document.createElement("div");
+  uploads.className = "document-upload-list";
+  const submitted = document.createElement("div");
+  submitted.className = "submitted-document-list";
+  submitted.append(createTextElement("p", "muted", "Carregando documentos enviados…"));
+  section.append(checklist, uploads, submitted);
+  void loadRecordDocuments(record, checklist, uploads, submitted);
+  return section;
+}
+
+async function loadRecordDocuments(record, checklist, uploads, submitted) {
+  const query = new URLSearchParams({ limit: "100", offset: "0" });
+  if (record.organization_id) query.set("organization_id", String(record.organization_id));
+  if (record.category) query.set("category", record.category);
+  try {
+    const [summary, documentPage, parameterPage] = await Promise.all([
+      apiRequest(`/censo/${record.id}/checklist`),
+      apiRequest(`/censo/${record.id}/documents?limit=100&offset=0`),
+      apiRequest(`/document-parameters?${query.toString()}`),
+    ]);
+    checklist.replaceChildren();
+    if (summary.documents.length === 0) {
+      checklist.append(
+        createTextElement(
+          "p",
+          "muted",
+          "Nenhum parâmetro documental foi configurado para este escopo.",
+        ),
+      );
+    }
+    const parameters = new Map(parameterPage.items.map((item) => [item.id, item]));
+    summary.documents.forEach((item) => {
+      const row = document.createElement("article");
+      row.className = `checklist-item${item.has_critical_pending ? " is-pending" : " is-complete"}`;
+      row.append(
+        createTextElement("strong", "", item.label),
+        createTextElement(
+          "span",
+          "",
+          `${item.valid_count}/${item.minimum_count} válidos · ${item.pending_count} em análise · ${item.expired_count} expirados`,
+        ),
+      );
+      if (item.has_critical_pending) {
+        row.append(createTextElement("span", "status-pill pendente", "Pendência"));
+      } else {
+        row.append(createTextElement("span", "status-pill validado", "Conforme"));
+      }
+      checklist.append(row);
+
+      const parameter = parameters.get(item.parameter_id);
+      if (
+        parameter &&
+        ["recenseador", "gestor"].includes(currentUser?.role)
+      ) {
+        const label = document.createElement("label");
+        label.className = "document-upload-control";
+        label.append(
+          createTextElement("span", "", `Enviar ${parameter.label}`),
+        );
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = parameter.allowed_mime_types.join(",");
+        input.addEventListener("change", () => {
+          const file = input.files?.[0];
+          if (file) void uploadCensoDocument(record.id, parameter, file, label, input);
+        });
+        label.append(input);
+        uploads.append(label);
+      }
+    });
+    if (summary.requires_triple_photo) {
+      const angles = summary.missing_photo_angles.length
+        ? `Faltam fotos: ${summary.missing_photo_angles.join(", ")}.`
+        : "As três fotos exigidas foram enviadas.";
+      checklist.prepend(
+        createTextElement(
+          "p",
+          summary.missing_photo_angles.length ? "message" : "message success",
+          angles,
+        ),
+      );
+    }
+    renderSubmittedDocuments(record.id, documentPage.items, parameters, submitted);
+  } catch (error) {
+    checklist.replaceChildren(createTextElement("p", "message", error.message));
+    uploads.replaceChildren();
+    submitted.replaceChildren();
+  }
+}
+
+async function uploadCensoDocument(recordId, parameter, file, label, input) {
+  const statusText = createTextElement("span", "muted", "Enviando documento…");
+  label.append(statusText);
+  const allowedTypes = parameter.allowed_mime_types;
+  if (!allowedTypes.includes(file.type)) {
+    statusText.textContent = "O tipo do arquivo não é permitido para este documento.";
+    input.value = "";
+    return;
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    statusText.textContent = "O arquivo excede o limite de 25 MiB.";
+    input.value = "";
+    return;
+  }
+  try {
+    const checksum = await sha256Hex(file);
+    const body = new FormData();
+    body.append("file", file);
+    const response = await apiFileRequest(
+      `/censo/${recordId}/documents/${parameter.id}`,
+      {
+        method: "POST",
+        headers: { "X-Content-SHA256": checksum },
+        body,
+      },
+    );
+    await response.json();
+    statusText.textContent = "Documento enviado para validação.";
+    showToast("Documento enviado e auditado.");
+    await loadRecordDetail(recordId, "documents");
+    void loadChecklistIndicator(recordId);
+  } catch (error) {
+    statusText.textContent = error.message;
+  } finally {
+    input.value = "";
+  }
+}
+
+function renderSubmittedDocuments(recordId, documents, parameters, container) {
+  container.replaceChildren(createTextElement("h4", "", "Documentos enviados"));
+  if (documents.length === 0) {
+    container.append(createTextElement("p", "muted", "Nenhum documento enviado."));
+    return;
+  }
+  documents.forEach((item) => {
+    const row = document.createElement("article");
+    row.className = "submitted-document";
+    const parameter = parameters.get(item.parameter_id);
+    const metadata = document.createElement("div");
+    metadata.append(
+      createTextElement("strong", "", parameter?.label || `Documento #${item.id}`),
+      createTextElement(
+        "span",
+        "muted",
+        `${STATUS_LABELS[item.status] || item.status} · ${new Date(item.created_at).toLocaleDateString("pt-BR")}`,
+      ),
+    );
+    row.append(metadata);
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "button button-secondary";
+    download.textContent = "Baixar";
+    download.addEventListener("click", () => void downloadDocument(recordId, item.id));
+    row.append(download);
+    if (currentUser?.role === "gestor") {
+      const statusSelect = document.createElement("select");
+      statusSelect.setAttribute("aria-label", `Validar documento ${item.id}`);
+      statusSelect.append(new Option("Alterar status", ""));
+      statusSelect.append(new Option("Validado", "validado"));
+      statusSelect.append(new Option("Rejeitado", "rejeitado"));
+      statusSelect.addEventListener("change", async () => {
+        if (!statusSelect.value) return;
+        try {
+          await apiRequest(`/documents/${item.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: statusSelect.value }),
+          });
+          showToast("Validação documental registrada.");
+          await loadRecordDetail(recordId, "documents");
+        } catch (error) {
+          showToast(error.message);
+          statusSelect.value = "";
+        }
+      });
+      row.append(statusSelect);
+    }
+    container.append(row);
+  });
+}
+
+async function downloadDocument(recordId, documentId) {
+  try {
+    const response = await apiFileRequest(
+      `/censo/${recordId}/documents/${documentId}/content`,
+    );
+    const objectUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = `documento-${documentId}`;
+    link.click();
+    URL.revokeObjectURL(objectUrl);
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+async function loadChecklistIndicator(recordId) {
+  const indicator = document.querySelector("#record-compliance-indicator");
+  if (!indicator || currentRecord?.id !== recordId) return;
+  try {
+    const checklist = await apiRequest(`/censo/${recordId}/checklist`);
+    indicator.textContent = checklist.has_critical_pending
+      ? "Checklist RPPS: com pendências"
+      : "Checklist RPPS: conforme";
+    indicator.className = `status-pill ${checklist.has_critical_pending ? "pendente" : "validado"}`;
+  } catch (error) {
+    indicator.textContent = `Checklist indisponível: ${error.message}`;
+    indicator.className = "status-pill inconsistente";
+  }
+}
+
+function formatParameterScope(parameter) {
+  const organization = parameter.organization_id
+    ? organizationName(parameter.organization_id)
+    : "Todos os órgãos";
+  const category = parameter.category
+    ? CATEGORY_LABELS[parameter.category]
+    : "Todas as categorias";
+  return `${organization} · ${category}`;
+}
+
+function resetParameterEditor() {
+  parameterEditId = null;
+  elements.parameterForm.reset();
+  elements.parameterForm.querySelector("#parameter-form-heading").textContent =
+    "Novo parâmetro";
+  elements.parameterForm.querySelector("#save-document-parameter").textContent =
+    "Salvar parâmetro";
+  elements.parameterMessage.textContent = "";
+}
+
+function fillParameterEditor(parameter) {
+  parameterEditId = parameter.id;
+  elements.parameterForm.elements.label.value = parameter.label;
+  elements.parameterForm.elements.document_type.value = parameter.document_type;
+  elements.parameterOrganization.value = parameter.organization_id
+    ? String(parameter.organization_id)
+    : "";
+  elements.parameterForm.elements.category.value = parameter.category || "";
+  elements.parameterForm.elements.allowed_mime_types.value =
+    parameter.allowed_mime_types.join(", ");
+  elements.parameterForm.elements.minimum_count.value = String(
+    parameter.minimum_count,
+  );
+  elements.parameterForm.elements.validity_days.value =
+    parameter.validity_days ?? "";
+  elements.parameterForm.elements.required.checked = parameter.required;
+  elements.parameterForm.elements.requires_triple_photo.checked =
+    parameter.requires_triple_photo;
+  elements.parameterForm.querySelector("#parameter-form-heading").textContent =
+    `Editando: ${parameter.label}`;
+  elements.parameterForm.querySelector("#save-document-parameter").textContent =
+    "Salvar alterações";
+  elements.parameterMessage.textContent = "";
+  elements.parameterForm.elements.label.focus();
+}
+
+async function loadDocumentParametersDialog() {
+  const list = document.querySelector("#document-parameter-list");
+  list.replaceChildren(createTextElement("p", "muted", "Carregando parâmetros…"));
+  try {
+    const result = await apiRequest("/document-parameters?limit=100&offset=0");
+    list.replaceChildren();
+    if (result.items.length === 0) {
+      list.append(
+        createTextElement(
+          "p",
+          "muted",
+          "Ainda não há parâmetros. Use “Novo parâmetro” para cadastrar o primeiro.",
+        ),
+      );
+      return;
+    }
+    result.items.forEach((parameter) => {
+      const row = document.createElement("article");
+      row.className = "parameter-list-item";
+      const details = document.createElement("div");
+      details.append(
+        createTextElement("strong", "", parameter.label),
+        createTextElement("span", "muted", parameter.document_type),
+        createTextElement("span", "muted", formatParameterScope(parameter)),
+        createTextElement(
+          "span",
+          "muted",
+          `${parameter.required ? "Obrigatório" : "Opcional"} · mínimo ${parameter.minimum_count} · ${parameter.allowed_mime_types.join(", ")}`,
+        ),
+      );
+      row.append(details);
+      const actions = document.createElement("div");
+      actions.className = "parameter-list-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "button button-secondary";
+      edit.textContent = "Editar";
+      edit.addEventListener("click", () => fillParameterEditor(parameter));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "button button-quiet";
+      remove.textContent = "Excluir";
+      remove.addEventListener("click", () => {
+        void deleteDocumentParameter(parameter);
+      });
+      actions.append(edit, remove);
+      row.append(actions);
+      list.append(row);
+    });
+  } catch (error) {
+    list.replaceChildren(createTextElement("p", "message", error.message));
+  }
+}
+
+async function deleteDocumentParameter(parameter) {
+  if (!window.confirm(`Excluir o parâmetro “${parameter.label}”?`)) return;
+  try {
+    await apiRequest(`/document-parameters/${parameter.id}`, {
+      method: "DELETE",
+    });
+    resetParameterEditor();
+    await loadDocumentParametersDialog();
+    showToast("Parâmetro documental excluído.");
+    if (currentRoute.name === "documents") void loadDocumentsPage();
+  } catch (error) {
+    setMessage(elements.parameterMessage, error.message);
+  }
+}
+
+async function saveDocumentParameter(event) {
+  event.preventDefault();
+  const form = elements.parameterForm.elements;
+  const payload = {
+    label: form.label.value.trim(),
+    document_type: form.document_type.value.trim(),
+    organization_id: form.organization_id.value
+      ? Number(form.organization_id.value)
+      : null,
+    category: form.category.value || null,
+    allowed_mime_types: form.allowed_mime_types.value
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+    minimum_count: Number(form.minimum_count.value),
+    validity_days: form.validity_days.value
+      ? Number(form.validity_days.value)
+      : null,
+    required: form.required.checked,
+    requires_triple_photo: form.requires_triple_photo.checked,
+  };
+  const saveButton = document.querySelector("#save-document-parameter");
+  saveButton.disabled = true;
+  setMessage(elements.parameterMessage, "Salvando configuração…", "success");
+  try {
+    const updating = parameterEditId !== null;
+    await apiRequest(
+      updating
+        ? `/document-parameters/${parameterEditId}`
+        : "/document-parameters",
+      {
+        method: updating ? "PATCH" : "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+    resetParameterEditor();
+    await loadDocumentParametersDialog();
+    showToast(
+      updating ? "Parâmetro documental atualizado." : "Parâmetro documental criado.",
+    );
+    if (currentRoute.name === "documents") void loadDocumentsPage();
+  } catch (error) {
+    setMessage(elements.parameterMessage, error.message);
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
+async function loadDocumentsPage() {
+  setRouteMessage(elements.documentMessage, "Carregando documentos…", "loading");
+  elements.documentList.replaceChildren();
+  elements.documentEmpty.hidden = true;
+  const query = new URLSearchParams({
+    limit: String(PAGE_SIZE),
+    offset: String(documentPageOffset),
+  });
+  const statusFilter = elements.documentStatusFilter.value;
+  const search = elements.documentSearch.value.trim();
+  if (statusFilter) query.set("status", statusFilter);
+  if (search) query.set("q", search);
+  try {
+    const [summary, page, parameters] = await Promise.all([
+      apiRequest("/documents/summary"),
+      apiRequest(`/documents?${query.toString()}`),
+      apiRequest("/document-parameters?limit=100&offset=0"),
+    ]);
+    elements.documentTotal.textContent = String(summary.total);
+    elements.documentPending.textContent = String(summary.pending);
+    elements.documentValidated.textContent = String(summary.validated);
+    elements.documentRejected.textContent = String(summary.rejected);
+    elements.documentExpired.textContent = String(summary.expired);
+    const parameterLabels = new Map(
+      parameters.items.map((item) => [item.id, item.label]),
+    );
+    page.items.forEach((item) => {
+      const row = document.createElement("article");
+      row.className = "global-document-row";
+      const details = document.createElement("div");
+      details.append(
+        createTextElement(
+          "strong",
+          "",
+          parameterLabels.get(item.parameter_id) || `Documento #${item.id}`,
+        ),
+        createTextElement(
+          "span",
+          "muted",
+          `Segurado #${item.record_id} · ${item.mime_type} · ${new Date(item.created_at).toLocaleString("pt-BR")}`,
+        ),
+      );
+      const status = createTextElement(
+        "span",
+        `status-pill ${item.status}`,
+        item.status === "validado"
+          ? "Validado"
+          : item.status === "rejeitado"
+            ? "Rejeitado"
+            : "Pendente",
+      );
+      row.append(details, status);
+      const actions = document.createElement("div");
+      actions.className = "document-row-actions";
+      const download = document.createElement("button");
+      download.type = "button";
+      download.className = "button button-secondary";
+      download.textContent = "Baixar";
+      download.addEventListener("click", () => {
+        void downloadDocument(item.record_id, item.id);
+      });
+      actions.append(download);
+      if (currentUser?.role === "gestor") {
+        const review = document.createElement("select");
+        review.setAttribute("aria-label", `Validar documento ${item.id}`);
+        review.append(new Option("Alterar status", ""));
+        review.append(new Option("Validado", "validado"));
+        review.append(new Option("Rejeitado", "rejeitado"));
+        review.addEventListener("change", async () => {
+          if (!review.value) return;
+          try {
+            await apiRequest(`/documents/${item.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: review.value }),
+            });
+            showToast("Validação documental registrada.");
+            void loadDocumentsPage();
+          } catch (error) {
+            showToast(error.message);
+            review.value = "";
+          }
+        });
+        actions.append(review);
+      }
+      row.append(actions);
+      elements.documentList.append(row);
+    });
+    elements.documentEmpty.hidden = page.items.length > 0;
+    const pageCount = Math.max(1, Math.ceil(page.total / PAGE_SIZE));
+    const currentPage = Math.floor(documentPageOffset / PAGE_SIZE) + 1;
+    elements.documentPageLabel.textContent = `${page.total} documento(s)`;
+    elements.documentPageCounter.textContent = `Página ${currentPage} de ${pageCount}`;
+    elements.documentPreviousPage.disabled = currentPage <= 1;
+    elements.documentNextPage.disabled = currentPage >= pageCount;
+    setRouteMessage(elements.documentMessage, "");
+  } catch (error) {
+    elements.documentEmpty.hidden = false;
+    setRouteMessage(elements.documentMessage, error.message);
+  }
+}
+
 function renderDetailTab(record, tabName) {
   const panel = document.createElement("div");
   panel.className = "detail-tab-panel";
@@ -542,11 +1283,12 @@ function renderDetailTab(record, tabName) {
       makeDetailSection("Dados Pessoais", `${personalCount}/${personalFields.length} preenchidos`, personalFields),
       makeDetailSection("Dados Funcionais", `${functionalCount}/${functionalFields.length} preenchidos`, functionalFields),
     );
+  } else if (tabName === "documents") {
+    panel.append(renderPhotoCapture(record), renderRecordDocuments(record));
   } else {
     const descriptions = {
       addresses: ["Endereços & Contatos", "A API atual não disponibiliza endereços ou contatos."],
       dependents: ["Dependentes", "A API atual não disponibiliza dados de dependentes."],
-      documents: ["Documentos", "A API atual não disponibiliza cadastro ou consulta de documentos."],
     };
     const [title, description] = descriptions[tabName];
     const empty = document.createElement("div");
@@ -562,6 +1304,12 @@ function renderDetailTab(record, tabName) {
 
 function renderRecordDetail(record, selectedTab = "information") {
   currentRecord = record;
+  for (const [key, objectUrl] of photoObjectUrls) {
+    if (key.startsWith(`${record.id}:`)) {
+      URL.revokeObjectURL(objectUrl);
+      photoObjectUrls.delete(key);
+    }
+  }
   elements.detailContent.replaceChildren();
   const back = document.createElement("button");
   back.type = "button";
@@ -600,9 +1348,17 @@ function renderRecordDetail(record, selectedTab = "information") {
   enrollment.append(enrollmentValue);
   meta.append(
     enrollment,
+    makeDetailField("Órgão", organizationName(record.organization_id)),
     makeDetailField("Status no censo", STATUS_LABELS[record.status] || record.status),
     makeDetailField("Endereço / cargo", record.vinculo),
   );
+  const complianceIndicator = createTextElement(
+    "span",
+    "status-pill",
+    "Checklist RPPS: carregando",
+  );
+  complianceIndicator.id = "record-compliance-indicator";
+  meta.append(complianceIndicator);
   summary.append(identityBlock, meta);
 
   const toolbar = document.createElement("div");
@@ -632,15 +1388,16 @@ function renderRecordDetail(record, selectedTab = "information") {
   edit.addEventListener("click", () => openRecordDialog(record));
   toolbar.append(tabs, edit);
   elements.detailContent.append(back, summary, toolbar, renderDetailTab(record, selectedTab));
+  void loadChecklistIndicator(record.id);
 }
 
-async function loadRecordDetail(recordId) {
+async function loadRecordDetail(recordId, selectedTab = "information") {
   elements.detailContent.replaceChildren(
     createTextElement("p", "loading-state", "Carregando dados do segurado…"),
   );
   try {
     const record = await apiRequest(`/censo/${recordId}`);
-    renderRecordDetail(record);
+    renderRecordDetail(record, selectedTab);
   } catch (error) {
     const state = document.createElement("div");
     state.className = "empty-state panel empty-panel";
@@ -697,7 +1454,7 @@ function renderInsuredCard(record) {
     ["CPF", record.cpf],
     ["Categoria", CATEGORY_LABELS[record.category] || record.category],
     ["Cargo / vínculo", record.vinculo],
-    ["Órgão", "Não informado pela API"],
+    ["Órgão", organizationName(record.organization_id)],
     ["Idade", "Não informada pela API"],
     ["Vínculos / dependentes", "Não informado pela API"],
   ].forEach(([label, value]) => {
@@ -748,6 +1505,7 @@ async function loadInsured() {
   elements.insuredList.replaceChildren();
   elements.insuredEmpty.hidden = true;
   setRouteMessage(elements.insuredMessage, "Carregando segurados…", "loading");
+  if (filters.organization_id) query.set("organization_id", filters.organization_id);
   try {
     const result = await apiRequest(`/censo?${query.toString()}`);
     currentRecords = result.items;
@@ -774,6 +1532,7 @@ async function loadRecords() {
   if (currentRoute.name === "dashboard") return loadDashboard();
   if (currentRoute.name === "insured") return loadInsured();
   if (currentRoute.name === "detail") return loadRecordDetail(currentRoute.id);
+  if (currentRoute.name === "documents") return loadDocumentsPage();
   currentRecord = null;
 }
 
@@ -800,6 +1559,9 @@ function openRecordDialog(record = null) {
     : "Novo segurado";
   elements.saveRecord.textContent = record ? "Salvar alterações" : "Salvar registro";
   if (record) {
+    elements.recordOrganization.value = record.organization_id
+      ? String(record.organization_id)
+      : "";
     elements.recordForm.elements.matricula.value = record.matricula;
     elements.recordForm.elements.cpf.value = record.cpf;
     elements.recordForm.elements.category.value = record.category;
@@ -816,6 +1578,9 @@ async function saveRecord(event) {
   elements.saveRecord.disabled = true;
   setMessage(elements.recordMessage, "Salvando registro…", "success");
   const payload = {
+    organization_id: form.get("organization_id")
+      ? Number(form.get("organization_id"))
+      : null,
     matricula: String(form.get("matricula")).trim(),
     cpf: String(form.get("cpf")).trim(),
     category: form.get("category"),
@@ -949,6 +1714,52 @@ elements.nextPage.addEventListener("click", () => {
 elements.newRecordButton.addEventListener("click", () => openRecordDialog());
 elements.exportReport.addEventListener("click", exportCurrentReport);
 elements.dashboardRefresh.addEventListener("click", () => void loadRecords());
+elements.documentRefresh.addEventListener("click", () => void loadDocumentsPage());
+elements.documentSearchButton.addEventListener("click", () => {
+  documentPageOffset = 0;
+  void loadDocumentsPage();
+});
+elements.documentSearch.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    documentPageOffset = 0;
+    void loadDocumentsPage();
+  }
+});
+elements.documentStatusFilter.addEventListener("change", () => {
+  documentPageOffset = 0;
+  void loadDocumentsPage();
+});
+elements.documentPreviousPage.addEventListener("click", () => {
+  documentPageOffset = Math.max(0, documentPageOffset - PAGE_SIZE);
+  void loadDocumentsPage();
+});
+elements.documentNextPage.addEventListener("click", () => {
+  documentPageOffset += PAGE_SIZE;
+  void loadDocumentsPage();
+});
+elements.manageDocumentParameters.addEventListener("click", () => {
+  resetParameterEditor();
+  elements.parameterDialog.showModal();
+  void loadDocumentParametersDialog();
+});
+document.querySelector("#new-document-parameter").addEventListener("click", () => {
+  resetParameterEditor();
+  document.querySelector("#parameter-label").focus();
+});
+document.querySelector("#close-document-parameter-dialog").addEventListener(
+  "click",
+  () => elements.parameterDialog.close(),
+);
+document.querySelector("#cancel-document-parameter").addEventListener(
+  "click",
+  () => {
+    resetParameterEditor();
+    elements.parameterDialog.close();
+  },
+);
+elements.parameterDialog.addEventListener("close", resetParameterEditor);
+elements.parameterForm.addEventListener("submit", saveDocumentParameter);
 document.querySelector("#close-dialog").addEventListener("click", () => elements.recordDialog.close());
 document.querySelector("#cancel-record").addEventListener("click", () => elements.recordDialog.close());
 elements.recordDialog.addEventListener("close", () => {

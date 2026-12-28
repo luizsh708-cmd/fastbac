@@ -131,12 +131,16 @@ def upgrade() -> None:
             ["organization_id"], ["organizations.id"], ondelete="RESTRICT"
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "organization_id",
-            "category",
+    )
+    op.create_index(
+        "uq_document_parameters_scope_type",
+        "document_parameters",
+        [
+            sa.text("coalesce(organization_id, 0)"),
+            sa.text("coalesce(category, '')"),
             "document_type",
-            name="uq_document_parameters_scope_type",
-        ),
+        ],
+        unique=True,
     )
     op.create_index(
         "ix_document_parameters_organization_id",
@@ -238,6 +242,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("censo_documents")
     op.drop_table("face_photos")
+    op.drop_index(
+        "uq_document_parameters_scope_type",
+        table_name="document_parameters",
+    )
     op.drop_index(
         "ix_document_parameters_organization_id",
         table_name="document_parameters",

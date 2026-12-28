@@ -1,6 +1,8 @@
 """Consultas e persistência de órgãos, fotos e documentos RPPS."""
 
-from sqlalchemy import func, or_, select
+from datetime import datetime, timezone
+
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.censo_document import CensoDocument
@@ -203,14 +205,21 @@ class ComplianceRepository:
             statement = statement.with_for_update()
         return self.session.scalar(statement)
 
-    def photos(self, record_id: int) -> list[FacePhoto]:
-        return list(
+    def photos(
+        self, record_id: int, limit: int = 100, offset: int = 0
+    ) -> tuple[list[FacePhoto], int]:
+        statement = select(FacePhoto).where(FacePhoto.record_id == record_id)
+        total = self.session.scalar(
+            select(func.count()).select_from(FacePhoto).where(
+                FacePhoto.record_id == record_id
+            )
+        ) or 0
+        items = list(
             self.session.scalars(
-                select(FacePhoto)
-                .where(FacePhoto.record_id == record_id)
-                .order_by(FacePhoto.angle)
+                statement.order_by(FacePhoto.angle).limit(limit).offset(offset)
             ).all()
         )
+        return items, total
 
     def documents_for_record(self, record_id: int) -> list[CensoDocument]:
         return list(
@@ -220,6 +229,27 @@ class ComplianceRepository:
                 .order_by(CensoDocument.created_at.desc(), CensoDocument.id.desc())
             ).all()
         )
+
+    def page_documents_for_record(
+        self, record_id: int, limit: int, offset: int
+    ) -> tuple[list[CensoDocument], int]:
+        statement = select(CensoDocument).where(CensoDocument.record_id == record_id)
+        count_statement = (
+            select(func.count())
+            .select_from(CensoDocument)
+            .where(CensoDocument.record_id == record_id)
+        )
+        total = self.session.scalar(count_statement) or 0
+        items = list(
+            self.session.scalars(
+                statement.order_by(
+                    CensoDocument.created_at.desc(), CensoDocument.id.desc()
+                )
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        )
+        return items, total
 
     def document(
         self, document_id: int, *, for_update: bool = False
@@ -255,6 +285,34 @@ class ComplianceRepository:
             ).all()
         )
         return items, total
+
+    def document_summary(self) -> tuple[int, int, int, int, int]:
+        now = datetime.now(timezone.utc)
+        values = self.session.execute(
+            select(
+                func.count(),
+                func.sum(case((CensoDocument.status == "pendente", 1), else_=0)),
+                func.sum(case((CensoDocument.status == "validado", 1), else_=0)),
+                func.sum(case((CensoDocument.status == "rejeitado", 1), else_=0)),
+                func.sum(
+                    case(
+                        (
+                            CensoDocument.valid_until.is_not(None)
+                            & (CensoDocument.valid_until < now),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+            ).select_from(CensoDocument)
+        ).one()
+        return (
+            int(values[0] or 0),
+            int(values[1] or 0),
+            int(values[2] or 0),
+            int(values[3] or 0),
+            int(values[4] or 0),
+        )
 
     def add_photo(self, item: FacePhoto) -> None:
         self.session.add(item)
