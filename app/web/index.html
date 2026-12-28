@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Censo Previdenciário RPPS</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Censo RPPS, início">
+        <span class="brand-mark" aria-hidden="true">RP</span>
+        <span><strong>Censo RPPS</strong><small>Recenseamento previdenciário</small></span>
+      </a>
+    </header>
+
+    <main class="page-shell">
+      <section id="auth-view" class="auth-layout">
+        <div class="intro-panel">
+          <p class="eyebrow">GESTÃO PREVIDENCIÁRIA</p>
+          <h1>Dados confiáveis para decisões melhores.</h1>
+          <p>Entre para consultar e atualizar os registros do censo previdenciário do RPPS.</p>
+          <div class="intro-note">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Acesso protegido e auditado</span>
+          </div>
+        </div>
+
+        <section class="panel auth-panel" aria-labelledby="auth-heading">
+          <div class="auth-tabs" role="tablist" aria-label="Acesso à conta">
+            <button id="login-tab" class="tab active" type="button" role="tab"
+              aria-selected="true" aria-controls="login-form">Entrar</button>
+            <button id="register-tab" class="tab" type="button" role="tab"
+              aria-selected="false" aria-controls="register-form">Criar conta</button>
+          </div>
+
+          <div class="auth-brand" aria-label="Dotal Consultoria">
+            <span class="auth-brand-mark" aria-hidden="true">D</span>
+            <span class="auth-brand-name">DOTAL</span>
+            <span class="auth-brand-subtitle">Sistema Previdenciário</span>
+          </div>
+
+          <div class="panel-heading auth-panel-heading">
+            <h1 id="auth-heading">Acesse sua conta</h1>
+            <p id="auth-subtitle">Entre com seu usuário e senha para continuar.</p>
+          </div>
+
+          <form id="login-form" class="form-stack">
+            <label for="login-user-id">E-mail ou identificador</label>
+            <input id="login-user-id" name="user_id" type="text" maxlength="320"
+              autocomplete="username" placeholder="nome@exemplo.com ou ID (1 a 999)" required>
+            <label for="login-password">Senha</label>
+            <div class="password-field">
+              <input id="login-password" name="password" type="password"
+                autocomplete="current-password" required>
+              <button id="toggle-password" class="password-toggle" type="button"
+                aria-label="Mostrar senha" aria-controls="login-password" aria-pressed="false">
+                Mostrar
+              </button>
+            </div>
+            <a id="forgot-password" class="auth-text-link forgot-password" href="#">
+              Esqueci minha senha
+            </a>
+            <button class="button button-primary button-full login-submit" type="submit">
+              <span class="login-submit-label">Continuar</span>
+              <span class="login-submit-spinner" aria-hidden="true"></span>
+            </button>
+          </form>
+
+          <form id="register-form" class="form-stack" hidden>
+            <label for="register-name">Nome completo</label>
+            <input id="register-name" name="name" type="text" maxlength="200"
+              autocomplete="name" required>
+            <label for="register-email">E-mail</label>
+            <input id="register-email" name="email" type="email"
+              autocomplete="email" required>
+            <label for="register-password">Senha</label>
+            <input id="register-password" name="password" type="password"
+              minlength="12" maxlength="1024" autocomplete="new-password" required>
+            <p class="field-hint">Use pelo menos 12 caracteres. O cadastro cria perfil de recenseador.</p>
+            <button class="button button-primary button-full" type="submit">Criar conta</button>
+          </form>
+          <p id="auth-message" class="message" role="status" aria-live="polite"></p>
+          <button id="auth-mode-toggle" class="auth-text-link auth-mode-toggle" type="button">
+            Primeiro acesso? Criar conta
+          </button>
+        </section>
+      </section>
+
+      <section id="dashboard-view" hidden>
+        <div class="authenticated-shell">
+          <aside class="sidebar" aria-label="Navegação principal">
+            <a class="sidebar-brand" href="/dashboard" data-route="/dashboard">
+              <span class="sidebar-mark" aria-hidden="true">RP</span>
+              <span><strong>RPPS</strong><small>Gestão previdenciária</small></span>
+            </a>
+            <p class="sidebar-label">MENU PRINCIPAL</p>
+            <nav class="sidebar-nav">
+              <a href="/dashboard" data-route="/dashboard" data-nav="dashboard">
+                <span class="nav-icon" aria-hidden="true">▦</span><span class="nav-label">Dashboard</span>
+              </a>
+              <a href="/segurados" data-route="/segurados" data-nav="segurados">
+                <span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Segurados</span>
+              </a>
+              <a href="/documentos" data-route="/documentos" data-nav="documentos">
+                <span class="nav-icon" aria-hidden="true">▧</span><span class="nav-label">Documentos</span>
+              </a>
+            </nav>
+            <div class="sidebar-bottom">
+              <span class="sidebar-status-dot" aria-hidden="true"></span>
+              <span>Ambiente protegido</span>
+            </div>
+          </aside>
+
+          <div class="workspace">
+            <header class="workspace-topbar">
+              <div class="topbar-title">
+                <p id="route-kicker" class="eyebrow">VISÃO GERAL</p>
+                <h1 id="route-title">Dashboard</h1>
+              </div>
+              <form id="global-search-form" class="global-search" role="search">
+                <label class="visually-hidden" for="global-search">Buscar por CPF ou matrícula</label>
+                <span aria-hidden="true">⌕</span>
+                <input id="global-search" type="search" placeholder="Buscar por CPF ou matrícula">
+                <kbd>Enter</kbd>
+              </form>
+              <div id="account-bar" class="account-bar">
+                <span id="user-avatar" class="user-avatar" aria-hidden="true">RP</span>
+                <span id="account-label" class="account-label"></span>
+                <button id="logout-button" class="button button-quiet" type="button">Sair</button>
+              </div>
+            </header>
+
+            <main id="route-content" class="route-content">
+              <section id="dashboard-page" class="route-page">
+                <div class="page-intro">
+                  <div>
+                    <p class="eyebrow">ACOMPANHAMENTO DO CENSO</p>
+                    <h2>Visão geral</h2>
+                    <p class="muted">Indicadores atualizados a partir dos registros disponíveis.</p>
+                  </div>
+                  <span id="dashboard-updated" class="updated-label">Atualizado agora</span>
+                </div>
+                <div id="kpi-list" class="kpi-strip" aria-label="Indicadores do censo"></div>
+                <p id="insured-message" class="message route-message" role="status" aria-live="polite"></p>
+
+                <section class="panel data-panel" aria-labelledby="entity-heading">
+                  <div class="section-heading">
+                    <div>
+                      <h2 id="entity-heading">Resumo por Entidade</h2>
+                      <p class="muted">Totais de situação cadastral e andamento da meta.</p>
+                    </div>
+                    <button id="dashboard-refresh" class="button button-secondary" type="button">Atualizar</button>
+                  </div>
+                  <div class="table-wrap">
+                    <table class="entity-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Órgão / ID</th>
+                          <th scope="col">Poder</th>
+                          <th scope="col">Total</th>
+                          <th scope="col">Pendentes</th>
+                          <th scope="col">Em revisão</th>
+                          <th scope="col">Validados</th>
+                          <th scope="col">Meta</th>
+                          <th scope="col">Dias restantes</th>
+                          <th scope="col">Última atualização</th>
+                          <th scope="col">Tendência</th>
+                        </tr>
+                      </thead>
+                      <tbody id="entity-summary"></tbody>
+                    </table>
+                    <div id="dashboard-empty" class="empty-state" hidden>
+                      <strong>Nenhum dado para resumir</strong>
+                      <span>A API ainda não disponibiliza totais por entidade ou metas.</span>
+                    </div>
+                  </div>
+                  <div class="pagination">
+                    <span id="dashboard-page-label" class="muted">Página 1</span>
+                    <div id="dashboard-pagination" class="pagination-actions numeric-pagination"></div>
+                  </div>
+                </section>
+              </section>
+
+              <section id="insured-page" class="route-page" hidden>
+                <div class="page-intro">
+                  <div>
+                    <p class="eyebrow">BASE CADASTRAL</p>
+                    <h2>Segurados</h2>
+                    <p class="muted">Consulte os registros do censo previdenciário.</p>
+                  </div>
+                  <div class="page-actions">
+                    <button id="export-report" class="button button-secondary" type="button">Exportar relatório</button>
+                    <button id="new-record-button" class="button button-primary" type="button">Novo segurado</button>
+                  </div>
+                </div>
+                <p id="dashboard-message" class="message route-message" role="status" aria-live="polite"></p>
+                <section class="panel filters-panel" aria-label="Filtros de segurados">
+                  <form id="filter-form" class="insured-toolbar">
+                    <div class="filter-field insured-search-field">
+                      <label for="search-query">Nome, CPF ou matrícula</label>
+                      <input id="search-query" name="q" type="search" maxlength="80"
+                        placeholder="Busca exata por CPF ou matrícula">
+                      <span class="field-hint">A API atual permite busca exata por CPF ou matrícula; nome ainda não está disponível.</span>
+                    </div>
+                    <button id="toggle-filters" class="button button-secondary" type="button"
+                      aria-expanded="false" aria-controls="advanced-filters">Mostrar filtros</button>
+                    <button class="button button-primary filter-button" type="submit">Buscar</button>
+                    <div id="advanced-filters" class="advanced-filters" hidden>
+                      <div class="filter-field">
+                        <label for="filter-category">Categoria</label>
+                        <select id="filter-category" name="category">
+                          <option value="">Todas</option>
+                          <option value="ativo">Ativo</option>
+                          <option value="aposentado">Aposentado</option>
+                          <option value="pensionista">Pensionista</option>
+                        </select>
+                      </div>
+                      <div class="filter-field">
+                        <label for="filter-entity">Órgão</label>
+                        <select id="filter-entity" disabled>
+                          <option>Não disponível na API</option>
+                        </select>
+                      </div>
+                      <div class="filter-field">
+                        <label for="filter-status">Status</label>
+                        <select id="filter-status" name="status">
+                          <option value="">Todos</option>
+                          <option value="pendente">Pendente</option>
+                          <option value="em_revisao">Em revisão</option>
+                          <option value="validado">Validado</option>
+                          <option value="inconsistente">Inconsistente</option>
+                        </select>
+                      </div>
+                      <label class="switch-field" for="filter-pcd">
+                        <input id="filter-pcd" type="checkbox" disabled>
+                        <span class="switch-track" aria-hidden="true"></span>
+                        <span>PCD <small>Não disponível na API</small></span>
+                      </label>
+                    </div>
+                  </form>
+                </section>
+                <div id="insured-list" class="insured-list" aria-live="polite"></div>
+                <div id="insured-empty" class="empty-state panel empty-panel" hidden>
+                  <strong>Nenhum segurado encontrado</strong>
+                  <span>Ajuste a busca ou os filtros e tente novamente.</span>
+                </div>
+                <div class="pagination list-pagination">
+                  <span id="record-total" class="muted">0 segurados</span>
+                  <div class="pagination-actions">
+                    <button id="previous-page" class="button button-secondary" type="button">Anterior</button>
+                    <span id="page-label" class="page-counter">Página 1 de 1</span>
+                    <button id="next-page" class="button button-secondary" type="button">Próxima</button>
+                  </div>
+                </div>
+              </section>
+
+              <section id="detail-page" class="route-page" hidden>
+                <div id="detail-content"></div>
+              </section>
+
+              <section id="documents-page" class="route-page" hidden>
+                <div class="page-intro">
+                  <div>
+                    <p class="eyebrow">ARQUIVO CADASTRAL</p>
+                    <h2>Documentos</h2>
+                    <p class="muted">Acompanhe os documentos dos segurados e dependentes.</p>
+                  </div>
+                  <button class="button button-primary" type="button" disabled
+                    title="O backend ainda não disponibiliza cadastro de documentos">+ Novo documento</button>
+                </div>
+                <div class="document-kpis" aria-label="Resumo de documentos">
+                  <article class="document-kpi"><span>Total</span><strong>—</strong></article>
+                  <article class="document-kpi"><span>Pendentes</span><strong>—</strong></article>
+                  <article class="document-kpi"><span>Validados</span><strong>—</strong></article>
+                  <article class="document-kpi"><span>Rejeitados</span><strong>—</strong></article>
+                  <article class="document-kpi"><span>Em revisão</span><strong>—</strong></article>
+                </div>
+                <section class="panel document-panel">
+                  <div class="document-toolbar">
+                    <div class="document-tabs" role="tablist" aria-label="Escopo dos documentos">
+                      <button class="document-tab active" type="button" role="tab" aria-selected="true">Segurados</button>
+                      <button class="document-tab" type="button" role="tab" aria-selected="false"
+                        disabled title="O backend ainda não disponibiliza documentos de dependentes">Dependentes</button>
+                    </div>
+                    <div class="document-actions">
+                      <label class="visually-hidden" for="document-search">Buscar documentos</label>
+                      <input id="document-search" type="search" placeholder="Buscar documento" disabled>
+                      <button class="button button-secondary" type="button" disabled>Mostrar filtros</button>
+                      <button class="button button-secondary" type="button" disabled>Ações</button>
+                    </div>
+                  </div>
+                  <div class="empty-state document-empty">
+                    <strong>Documentos ainda não estão disponíveis</strong>
+                    <span>A API atual não possui endpoints de envio, validação ou consulta de documentos.</span>
+                  </div>
+                </section>
+              </section>
+            </main>
+            <footer class="workspace-footer">
+              <span>Sistema de Censo Previdenciário RPPS</span>
+              <span>Dados pessoais tratados com acesso auditado</span>
+            </footer>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="record-dialog" class="record-dialog">
+      <form id="record-form" class="form-stack">
+        <div class="dialog-heading">
+          <div>
+            <p class="eyebrow">RECENSEAMENTO</p>
+            <h2>Novo segurado</h2>
+          </div>
+          <button id="close-dialog" class="icon-button" type="button" aria-label="Fechar">×</button>
+        </div>
+        <label for="record-matricula">Matrícula</label>
+        <input id="record-matricula" name="matricula" type="text" maxlength="80" required>
+        <label for="record-cpf">CPF</label>
+        <input id="record-cpf" name="cpf" type="text" inputmode="numeric"
+          autocomplete="off" maxlength="14" placeholder="000.000.000-00" required>
+        <label for="record-category">Categoria</label>
+        <select id="record-category" name="category" required>
+          <option value="ativo">Ativo</option>
+          <option value="aposentado">Aposentado</option>
+          <option value="pensionista">Pensionista</option>
+        </select>
+        <label for="record-vinculo">Vínculo</label>
+        <input id="record-vinculo" name="vinculo" type="text" maxlength="200" required>
+        <label class="checkbox-label" for="record-term">
+          <input id="record-term" name="truthfulness_term_signed" type="checkbox" required>
+          <span>Termo de veracidade assinado</span>
+        </label>
+        <p id="record-message" class="message" role="status" aria-live="polite"></p>
+        <div class="dialog-actions">
+          <button id="cancel-record" class="button button-secondary" type="button">Cancelar</button>
+          <button id="save-record" class="button button-primary" type="submit">Salvar registro</button>
+        </div>
+      </form>
+    </dialog>
+
+    <footer id="public-footer" class="footer">
+      <span>© 2026 Dotal Consultoria - Sistema Previdenciário</span>
+    </footer>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
